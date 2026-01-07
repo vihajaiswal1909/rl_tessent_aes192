@@ -1,0 +1,304 @@
+# RL Training & Testing Flowchart
+
+## 🎓 TRAINING LOOP
+
+```
+┌──────────────────────────────────────┐
+│          START TRAINING              │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│   Load Design Info from JSON         │
+│   - chip size                        │
+│   - area, power specs                │
+│   - constraints                      │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+here I used MLP(Multi Layer Perceptron) pi=[64,64] :Policy Network (actor) has 2 layers of 64 neurons)
+vf = [64,64] value function (critic) has 2 layers of 64 neurons
+ent_coef=0.01 entropy coeff for exploration
+┌──────────────────────────────────────┐
+│   Create Empty PPO Agent (            │
+│   (Neural network with random        │
+│    weights - knows nothing yet)      │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+        ╔════════════════════╗
+        ║  FOR EACH EPISODE  ║
+        ║   (20 timesteps)   ║
+        ╚════════════════════╝
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 1: Get Current State           │
+│                                      │
+│  observation = [                     │
+│    sequential_cells,                 │
+│    area,                             │
+│    power,                            │
+│    last_stuck_coverage,              │
+│    last_trans_coverage,              │
+│    last_patterns                     │
+│  ]                                   │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 2: Agent Picks Action          │
+│          (WITH RANDOMNESS!)          │
+│                                      │
+│        │
+│                                      │
+│  Decode:                             │
+│  • scan_chains = 3 + 1 = 4          │
+│  • test_points = options[2] = 100
+   │coverage_effort (categorical / int) — map: Low=0,Med=1,High=2
+•   compaction_effort (categorical / int) — Low=0,High=1,Maximum=2
+•   redundancy_analysis (bool / int)
+•   max_patterns_limit (int; 0 or NULL for none)
+
+└──────────────────────────────────────┘
+                 │
+                 ▼ with the help of script we get the do file which is passed in tessent
+┌──────────────────────────────────────┐
+│  STEP 3: Run Tessent Tool            │
+│                                      │
+│  $ tessent -dofile run.dofile        │
+│                                      │
+│  ⏱️           │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 4: Parse Results               │
+│                                      │
+│  • stuck_coverage = 97.3%           │
+│  • trans_coverage = 94.8%           │
+│  • patterns = 1523                   │
+│  • area_overhead = 4.2%             │
+│  • power_overhead = 2.8%            │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 5: Calculate Reward            │
+│                                      │
+│  reward = 100 × combined_coverage    │
+│          - 0.01 × patterns           │
+│          - constraint_penalties      │
+│                                      │
+│  reward = 9614.77                    │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 6: Agent LEARNS                │
+│                                      │
+│  PPO updates neural network:         │
+│  "scan_chains=4 gave high reward,    │
+│   I should do that more often!"      │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  Log to runs.csv                     │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+        ╔════════════════════╗
+        ║   Next Episode?    ║
+        ╚════════════════════╝
+         Yes │        │ No
+             │        │
+             ▼        ▼
+          (loop)  ┌──────────────────┐
+                  │ Save Model       │
+                  │ to disk          │
+                  └──────────────────┘
+                         │
+                         ▼
+                  ┌──────────────────┐
+                  │   TRAINING DONE  │
+                  └──────────────────┘
+```
+
+
+## 🧪 TESTING LOOP
+
+```
+┌──────────────────────────────────────┐
+│         START VALIDATION             │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│   Load Trained Model from Disk       │
+│                                      │
+│   model = PPO.load("models/ppo")     │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+        ╔════════════════════╗
+        ║  FOR EACH EPISODE  ║
+        ║   (3 episodes)     ║
+        ╚════════════════════╝
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 1: Reset Environment           │
+│                                      │
+│  observation = env.reset()           │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 2: Get BEST Action             │
+│          (NO RANDOMNESS!)            │
+│                                      │
+│  action = model.predict(             │
+│    obs,                              │
+│    deterministic=True  ← KEY!        │
+│  )                                   │
+│                                      │
+│  Always picks: scan_chains=4 ,coverage effort= high,        │
+│                test_points=100  ,compaction effort = high,
+                 redundancy analysis, max pattern limit.(0/1)
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 3: Run Tessent                 │
+│                                      │
+│  (Same as training)                  │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 4: Get Results                 │
+│                                      │
+│  • coverage = 99.3%                 │
+│  • patterns = 1523                   │
+│  • overheads = 4.2%, 2.8%           │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+┌──────────────────────────────────────┐
+│  STEP 5: Print Results               │
+│          (NO LEARNING!)              │
+│                                      │
+│  [VALID] Episode 0:                  │
+│    reward = 9614.77                  │
+│    scan_chains = 4                   │
+│    test_points = 100                 │
+└──────────────────────────────────────┘
+                 │
+                 ▼
+        ╔════════════════════╗
+        ║   Next Episode?    ║
+        ╚════════════════════╝
+         Yes │        │ No
+             │        │
+             ▼        ▼
+          (loop)  ┌──────────────────┐
+                  │ VALIDATION DONE  │
+                  │                  │
+                  │ Review results   │
+                  └──────────────────┘
+```
+
+
+## 🔑 KEY DIFFERENCES
+
+```
+╔══════════════════════════════════════════════════════════╗
+║                    TRAINING vs TESTING                   ║
+╠══════════════════════════════════════════════════════════╣
+║                                                          ║
+║  TRAINING                    TESTING                     ║
+║  ─────────                   ───────                     ║
+║                                                          ║
+║  Random actions       →      Best actions                ║
+║  Agent learns         →      No learning                 ║
+║  Updates weights      →      No weight updates           ║
+║  Many episodes        →      Few episodes                ║
+║  Exploration          →      Exploitation                ║
+║                                                          ║
+╚══════════════════════════════════════════════════════════╝
+```
+
+
+## 📏 ACTION SPACE LIMITS(based on the circuits design I'm gonna change)
+
+```
+┌─────────────────────────────────────┐
+│         SCAN CHAINS         example        │
+├─────────────────────────────────────┤
+│                                     │
+│  Your code: 1 to 8 chains           │
+│                                     │
+│  How it works:                      │
+│  • Agent picks: 0, 1, 2, ..., 7     │
+│  • Add 1: scan_chains = 1 to 8      │
+│                                     │
+│  Recommended:                       │
+│  • Small chip: 4-8 ✓                │
+│  • Medium chip: 8-16                │
+│  • Large chip: 16-32                │
+│                                     │
+│  Your setting: PERFECT ✓            │
+└─────────────────────────────────────┘
+
+┌─────────────────────────────────────┐
+│         TEST POINTS                 │
+├─────────────────────────────────────┤
+│                                     │
+│  Your options:                      │
+│  [0, 50, 100, 200, 500, 1000]       │
+│                                     │
+│  How it works:                      │
+│  • Agent picks: 0, 1, 2, 3, 4, 5    │
+│  • Maps to: 0, 50, 100, etc.        │
+│                                     │
+│  Guide:                             │
+│  • 0: No help                       │
+│  • 50-200: Good balance ✓           │
+│  • 500-1000: High coverage          │
+│                                     │
+│  Your options: EXCELLENT ✓          │
+└─────────────────────────────────────┘
+```
+
+
+## 💰 REWARD FUNCTION
+
+```
+┌─────────────────────────────────────────────┐
+│  reward = 100 × coverage                    │
+│         - 0.01 × patterns                   │
+│         - penalties                         │
+│                                             │
+│  Why hardcoded?                             │
+│  → YOU decide what's important              │
+│  → No automated way exists                  │
+│  → This is normal in ALL RL projects        │
+│                                             │
+│  You control:                               │
+│  • Coverage weight (100.0)                  │
+│  • Pattern penalty (0.01)                   │
+│  • Constraint penalty (1000.0)              │
+└─────────────────────────────────────────────┘
+```
+
+
+## ✅ FINAL SUMMARY
+
+```
+Training = Agent explores and learns
+Testing  = Agent uses best learned action
+Reward   = You design manually (normal!)
+Limits   = Perfect for most chips
+
+```
